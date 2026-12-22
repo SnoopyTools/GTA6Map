@@ -1,0 +1,103 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project GTA6Map.xcodeproj -scheme GTA6Map -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+          APP=build/Build/Products/Release-iphoneos/GTA6Map.app
+          test -f "$APP/Data/locations.json"
+          test -f "$APP/Tiles/day/3/3,15,14.webp"
+          test -f "$APP/Pins/index.json"
+
+      - name: Show errors
+        if: failure()
+        run: grep -n "error:" build.log | head -60 || tail -80 build.log
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/GTA6Map.app Payload/
+          zip -qry GTA6Map.ipa Payload
+          ls -la GTA6Map.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA6Map
+          path: GTA6Map.ipa
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: GTA6Map build ${{ github.run_number }}
+          body: |
+            Unsigned GTA6Map.ipa built from ${{ github.sha }}. Install with LiveContainer, Sideloadly or AltStore.
+          files: GTA6Map.ipa
+          make_latest: true
+
+  screenshots:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run in the simulator and take screenshots
+        run: |
+          set -eo pipefail
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project GTA6Map.xcodeproj -scheme GTA6Map -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=[x for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for x in l if 'Pro Max' in x['name']]
+          print(d[-1]['udid'])")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/GTA6Map.app
+          mkdir -p shots
+          shot() {
+            name=$1; shift
+            xcrun simctl terminate "$UDID" com.snoopytools.gta6map 2>/dev/null || true
+            xcrun simctl launch "$UDID" com.snoopytools.gta6map "$@"
+            sleep 15
+            xcrun simctl spawn "$UDID" launchctl list | grep -q com.snoopytools.gta6map || { echo "crashed: $name"; exit 1; }
+            xcrun simctl io "$UDID" screenshot "shots/$name.png"
+          }
+          shot warmup
+          shot map
+          shot zoom -demo zoom
+          shot detail -demo detail
+          shot filters -demo filters
+          shot options -demo options
+          shot flamingos -demo query
+          shot search -demoSearch "sniper"
+          shot night -demo zoom -mapStyle night
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots

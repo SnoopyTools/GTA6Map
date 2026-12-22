@@ -58,16 +58,10 @@ jobs:
           files: GTA6Map.ipa
           make_latest: true
 
-  screenshots:
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
       - name: Run in the simulator and take screenshots
+        if: github.ref != 'refs/heads/main'
         run: |
           set -eo pipefail
-          brew install xcodegen
-          xcodegen generate
           xcodebuild -project GTA6Map.xcodeproj -scheme GTA6Map -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
@@ -97,7 +91,7 @@ jobs:
           shot search -demoSearch "sniper"
           shot night -demo zoom -mapStyle night
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.ref != 'refs/heads/main'
         with:
           name: screenshots
           path: shots

@@ -53,12 +53,6 @@ struct ContentView: View {
             let r = await Task.detached(priority: .userInitiated) { Store.search(q, in: items) }.value
             if !Task.isCancelled { results = r }
         }
-        .onAppear {
-            if let q = UserDefaults.standard.string(forKey: "demoSearch") {
-                query = q
-                searching = true
-            }
-        }
     }
 
     // MARK: Search

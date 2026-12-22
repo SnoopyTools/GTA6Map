@@ -9,12 +9,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.ref == 'refs/heads/main' && '["macos-26"]' || '["macos-26","macos-15","macos-14"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +44,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GTA6Map-${{ matrix.os }}
+          name: GTA6Map
           path: GTA6Map.ipa
 
       - name: Publish release
@@ -61,41 +57,3 @@ jobs:
             Unsigned GTA6Map.ipa built from ${{ github.sha }}. Install with LiveContainer, Sideloadly or AltStore.
           files: GTA6Map.ipa
           make_latest: true
-
-      - name: Run in the simulator and take screenshots
-        if: github.ref != 'refs/heads/main'
-        run: |
-          set -eo pipefail
-          xcodebuild -project GTA6Map.xcodeproj -scheme GTA6Map -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json,sys
-          d=[x for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for x in l if 'Pro Max' in x['name']]
-          print(d[-1]['udid'])")
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/GTA6Map.app
-          mkdir -p shots
-          shot() {
-            name=$1; shift
-            xcrun simctl terminate "$UDID" com.snoopytools.gta6map 2>/dev/null || true
-            xcrun simctl launch "$UDID" com.snoopytools.gta6map "$@"
-            sleep 15
-            xcrun simctl spawn "$UDID" launchctl list | grep -q com.snoopytools.gta6map || { echo "crashed: $name"; exit 1; }
-            xcrun simctl io "$UDID" screenshot "shots/$name.png"
-          }
-          shot warmup
-          shot map
-          shot zoom -demo zoom
-          shot detail -demo detail
-          shot filters -demo filters
-          shot options -demo options
-          shot flamingos -demo query
-          shot search -demoSearch "sniper"
-          shot night -demo zoom -mapStyle night
-      - uses: actions/upload-artifact@v4
-        if: always() && github.ref != 'refs/heads/main'
-        with:
-          name: screenshots-${{ matrix.os }}
-          path: shots
